@@ -1,0 +1,36 @@
+NEXUS AI 8.0 — START HERE
+=========================
+This is a desktop upgrade plus optional LOCAL browser prototype, not a public cloud service.
+
+EXISTING WINDOWS USERS (no BAT or EXE installer)
+1. Close Nexus. Extract the ZIP. Open PowerShell in your existing AI-Career-Assistant folder.
+2. Make a backup: New-Item -ItemType Directory -Force backup_before_v8
+   Copy-Item *.py,requirements.txt .\backup_before_v8\ -ErrorAction SilentlyContinue
+3. Review the extracted Python files. Copy the .py files and requirements.txt into the existing project. Replace matching files. Keep .env, venv and your data. Never disable Windows Smart App Control or force blocked code to run.
+4. Run: .\venv\Scripts\python.exe -m pip install -r requirements.txt
+5. Run: .\venv\Scripts\python.exe -m py_compile main.py ai_engine.py career_tools.py web_app.py
+6. Run: .\venv\Scripts\python.exe main.py
+
+NEW USERS
+Install supported Python and create a virtual environment in the extracted folder:
+  py -m venv venv
+  .\venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy .env.example to .env. For AI features, enter your own Gemini API key from https://aistudio.google.com/apikey. Never share it. Offline ATS and exports do not need an AI key.
+  .\venv\Scripts\python.exe main.py
+Choose a goal on Start here, then upload a resume or enter verified facts and a target role. Review suggestions before adding skills or submitting any document.
+
+OPTIONAL BROWSER EDITION
+  .\venv\Scripts\python.exe web_app.py
+Open http://128.0.0.1:8765 in your browser. Create a local account, save your profile, choose a career tool. This does not share desktop profiles automatically. The key is on the server side. To stop, use Ctrl+C in the terminal. Local operator usage summary: .\venv\Scripts\python.exe admin_summary.py
+
+LIMITATIONS
+No production cloud hosting, encrypted resume storage, public authentication hardening, signed EXE, or full admin dashboard. Browser app is local only; do not expose it to the internet. Browser edition accepts pasted resume facts, not all desktop features. Desktop stored profiles and web database are plaintext. Passwords are salted and hashed. AI-generated content requires review. ATS is a heuristic, not a real employer ATS. Screen capture requires selected region and consent. If Windows blocks any file, stop and consult the security administrator or approved distribution path. No bypass is included.
+
+V8 NEW TOOLS
+Project Studio: select a task, paste verified project details or inspect text from a ZIP (review secrets before sending to AI).
+Interview Studio: use a job description and resume for practice questions and answer feedback. Not for live restricted assessments.
+Presentation Studio: enter project title/details, choose slide count and theme, generate outline, review JSON, export PPTX.
+Learning Studio and Career Agent: select a task; choose English, Telugu or Hindi for AI output.
+Progress Studio: self-reported milestone tracker.
+Documents: 20 single-column style presets, not 20 fundamentally different layouts. Styled text preview, not exact rendered A4.
+No automatic web research, verified scam detection, voice recording, AI streaming, encrypted storage, source code ZIP generation or automatic diagram rendering in this release. Architecture guidance can return Mermaid source. Windows UI and live Gemini require local testing.

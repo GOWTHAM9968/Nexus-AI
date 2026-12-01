@@ -1,0 +1,14 @@
+NEXUS AI 8.1 — Quality update
+
+Existing V8 users: close the application; back up main.py and all Python modules.
+Copy quality_tools.py, studio_tools.py, studio_ui.py and test_v8.py into your existing project. Copy the examples folder too (the tests use the sample outline). Preserve .env, venv and your local data. Review the source before using. No installer or executable is included.
+
+Run in your existing project PowerShell:
+.\venv\Scripts\python.exe test_v8.py
+.\venv\Scripts\python.exe main.py
+
+Presentation Studio: enter actual project details, generate a new outline, review the diagram nodes/edges, choose a theme, and export PPTX. Older outlines are accepted but do not automatically gain diagrams. Five themes; native editable title, content, cards, architecture and flowchart slides. Diagrams support 3–5 nodes, forward edges, and one optional decision diamond. More complex diagrams require manual editing. Example slides explicitly label proposed connections.
+
+Interview Studio: select Interview questions or Project viva, enter or load resume and job description, choose language, Generate guidance. The output uses question, spoken answer, optional hypothetical example and tip. Review all claims before practice. Invalid JSON raises a readable error instead of displaying raw model output.
+
+Tests cover local exports and mocked AI output. Live Gemini and Windows GUI have not been tested here. Visual slide rendering has not been inspected in PowerPoint. Other V8 limitations remain.

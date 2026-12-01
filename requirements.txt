@@ -1,0 +1,10 @@
+PySide6
+google-genai
+python-dotenv
+pypdf
+python-docx
+reportlab
+fastapi
+uvicorn
+python-multipart
+python-pptx

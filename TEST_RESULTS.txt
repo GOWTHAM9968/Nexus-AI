@@ -1,0 +1,11 @@
+test_ats (__main__.Tests.test_ats) ... ok
+test_ppt (__main__.Tests.test_ppt) ... ok
+test_task (__main__.Tests.test_task) ... ok
+test_templates (__main__.Tests.test_templates) ... ok
+test_tracker (__main__.Tests.test_tracker) ... ok
+test_zip (__main__.Tests.test_zip) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.927s
+
+OK

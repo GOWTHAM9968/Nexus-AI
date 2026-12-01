@@ -1,0 +1,97 @@
+[
+  {
+    "title": "CyberShield",
+    "layout": "title",
+    "bullets": [
+      "Security dashboard \u2022 illustrative project presentation"
+    ],
+    "notes": "Illustrative example, not verified implementation."
+  },
+  {
+    "title": "Project overview",
+    "layout": "content",
+    "bullets": [
+      "Centralize security incident tracking",
+      "Organize risk assessment and reporting",
+      "Support authorized users"
+    ],
+    "notes": "Confirm implemented features."
+  },
+  {
+    "title": "Proposed system architecture",
+    "layout": "architecture",
+    "nodes": [
+      "User interface",
+      "Flask backend",
+      "SQLite database"
+    ],
+    "edges": [
+      [
+        0,
+        1,
+        "Requests"
+      ],
+      [
+        1,
+        2,
+        "Data"
+      ]
+    ],
+    "bullets": [
+      "Confirm actual data connections before presenting."
+    ],
+    "notes": "Proposed diagram."
+  },
+  {
+    "title": "Proposed incident workflow",
+    "layout": "flowchart",
+    "nodes": [
+      "Submit incident",
+      "Authorized?",
+      "Open dashboard",
+      "Deny access"
+    ],
+    "edges": [
+      [
+        0,
+        1,
+        ""
+      ],
+      [
+        1,
+        2,
+        "Yes"
+      ],
+      [
+        1,
+        3,
+        "No"
+      ]
+    ],
+    "decision": 1,
+    "bullets": [
+      "Illustrative access control workflow."
+    ],
+    "notes": "Verify actual implementation."
+  },
+  {
+    "title": "Technology stack",
+    "layout": "cards",
+    "bullets": [
+      "Python \u2014 application logic",
+      "Flask \u2014 web framework",
+      "SQLite \u2014 data storage",
+      "PDF reporting \u2014 document output"
+    ],
+    "notes": "Verify implementation."
+  },
+  {
+    "title": "Conclusion",
+    "layout": "closing",
+    "bullets": [
+      "Review implemented features and testing evidence",
+      "Next step: validate and document the workflow"
+    ],
+    "notes": "No fabricated results."
+  }
+]
