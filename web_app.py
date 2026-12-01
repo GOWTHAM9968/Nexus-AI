@@ -86,9 +86,9 @@ def auth(req:Request,username:str=Form(...),password:str=Form(...),action:str=Fo
                 return Response('Registration temporarily limited. Try again later.',429)
             if action=='login' and not auth_budget(c,f'auth-user:{quarter:012d}:'+hashlib.sha256(username.encode()).hexdigest(),10):
                 return Response('Too many login attempts. Try again later.',429)
-            c.execute("DELETE FROM daily_usage WHERE day LIKE ? AND day<?", ("auth-hour:%", f"auth-hour:{hour-24:012d}"))
-            c.execute("DELETE FROM daily_usage WHERE day LIKE 'auth-register:%' AND day<?",(f'auth-register:{hour-24:012d}',))
-            c.execute("DELETE FROM daily_usage WHERE day LIKE 'auth-user:%' AND day<?",(f'auth-user:{quarter-96:012d}',))
+            c.execute("DELETE FROM daily_usage WHERE day LIKE ? AND day<?",('auth-hour:%',f'auth-hour:{hour-24:012d}'))
+            c.execute("DELETE FROM daily_usage WHERE day LIKE ? AND day<?",('auth-register:%',f'auth-register:{hour-24:012d}'))
+            c.execute("DELETE FROM daily_usage WHERE day LIKE ? AND day<?",('auth-user:%',f'auth-user:{quarter-96:012d}'))
     with db() as c:
         u=c.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
         if action=='register':
