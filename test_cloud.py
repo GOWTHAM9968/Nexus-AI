@@ -39,7 +39,37 @@ class CloudTest(unittest.TestCase):
  def test_ppt(self):
   slides=Path('examples/Sample_Project_Outline.json').read_text()
   with patch('studio_tools.ask_ai',return_value=slides):
-   r=self.work('ppt',consent='yes',theme='Midnight'); self.assertEqual(len(Presentation(io.BytesIO(r.content)).slides),6)
+   r=self.work('ppt',consent='yes',theme='Midnight',ppt_topic='Sample project',ppt_kind='Project Presentation'); self.assertEqual(len(Presentation(io.BytesIO(r.content)).slides),6)
+ def test_independent_ppt(self):
+  self.assertIn('name="ppt_topic" required',self.client.get('/').text)
+  self.assertIn('Enter a presentation topic',self.work('ppt',consent='yes').text)
+  self.assertIn('Confirm consent',self.work('ppt',ppt_topic='Photosynthesis').text)
+  plan=[dict(title='Photosynthesis',layout='content',bullets=['Light and energy']) for _ in range(6)]
+  with patch('studio_tools.ask_ai',return_value=json.dumps(plan)) as ai:
+   r=self.work('ppt',ppt_topic='Photosynthesis',ppt_details='',consent='yes',facts='PRIVATE_RESUME_SENTINEL')
+   self.assertEqual(len(Presentation(io.BytesIO(r.content)).slides),6)
+   prompt=ai.call_args.args[0]; self.assertIn('Photosynthesis',prompt); self.assertNotIn('PRIVATE_RESUME_SENTINEL',prompt)
+ def test_tool_pages(self):
+  from cloud_ui import TOOL_FIELDS
+  from career_tools import TASKS
+  from studio_tools import TASKS as STUDIO_TASKS
+  self.assertEqual(set(TOOL_FIELDS),set(TASKS)|set(STUDIO_TASKS)|{'Portfolio','ATS analysis'})
+  for task,fields in TOOL_FIELDS.items():
+   r=self.client.get('/tool',params={'task':task}); self.assertEqual(r.status_code,200,task)
+   for name,label in fields: self.assertIn('name="'+name+'"',r.text,task)
+   for name in {'role','facts','job','extra'}-{f[0] for f in fields}: self.assertNotIn('name="'+name+'"',r.text,task)
+   self.assertEqual('Download portfolio HTML' in r.text,task=='Portfolio')
+  self.assertEqual(self.client.get('/tool',params={'task':'invalid'}).status_code,404)
+ def test_independent_tool(self):
+  self.work('save',facts='PRIVATE_PROFILE_SENTINEL')
+  with patch('studio_tools.ask_ai',return_value='Sample explanation') as ai:
+   r=self.client.post('/work',data={'token':self.token,'action':'ai','task':'Offer letter review','facts':'Sample offer terms','consent':'yes'},headers=self.origin)
+   self.assertIn('Sample explanation',r.text)
+   self.assertIn('Sample offer terms',ai.call_args.args[0]); self.assertNotIn('PRIVATE_PROFILE_SENTINEL',ai.call_args.args[0])
+ def test_language(self):
+  with patch('career_tools.ask_ai',return_value='Sample output') as ai:
+   self.work('ai',task='Resume review',consent='yes',language='Telugu')
+   self.assertIn('Respond in Telugu',ai.call_args.args[0])
  def test_records(self):
   r=self.client.post('/records',data=dict(token=self.token,action='add_job',company='Example Co',role='Intern',status='Applied'),headers=self.origin); self.assertIn('Example Co',r.text)
   r=self.client.post('/records',data=dict(token=self.token,action='save_history',facts='Sample saved output'),headers=self.origin); self.assertIn('Saved result #',r.text)

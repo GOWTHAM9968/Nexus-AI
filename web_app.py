@@ -11,7 +11,7 @@ from studio_tools import TASKS as STUDIO_TASKS, run_task, slide_plan, export_ppt
 from final_tools import TEMPLATES, export_document, preview_html
 from quality_tools import THEMES
 from resume_engine import read_resume
-from cloud_ui import shell, dashboard, result_html
+from cloud_ui import shell, dashboard, result_html, tool_form, TOOL_FIELDS
 
 from cloud_db import CLOUD, PERSISTENT, db, init
 init()
@@ -73,8 +73,13 @@ def home(req:Request):
     u=current(req)
     if not u: return login_page()
     return layout('Welcome, '+u['username'],dashboard(u,hidden(req),CLOUD,PERSISTENT)+tracker(req,u))
+@app.get('/tool')
+def selected_tool(req:Request,task:str):
+    if not current(req): return RedirectResponse('/',303)
+    if task not in TOOL_FIELDS: raise HTTPException(404,'Unknown tool')
+    return layout(task,tool_form(task,hidden(req)))
 @app.post('/work')
-def work(req:Request,token:str=Form(...),role:str=Form(''),facts:str=Form(''),job:str=Form(''),task:str=Form('Resume review'),action:str=Form(...),extra:str=Form(''),language:str=Form('English'),theme:str=Form('Ocean'),count:int=Form(6),template:str=Form('Classic'),upload:UploadFile|None=File(None),consent:str=Form('')):
+def work(req:Request,token:str=Form(...),role:str=Form(''),facts:str=Form(''),job:str=Form(''),task:str=Form('Resume review'),action:str=Form(...),extra:str=Form(''),language:str=Form('English'),theme:str=Form('Ocean'),count:int=Form(6),template:str=Form('Classic'),upload:UploadFile|None=File(None),consent:str=Form(''),ppt_topic:str=Form(''),ppt_details:str=Form(''),ppt_kind:str=Form('General Topic')):
     u=current(req)
     if not u: return RedirectResponse('/',303)
     protect(req,token)
@@ -93,17 +98,21 @@ def work(req:Request,token:str=Form(...),role:str=Form(''),facts:str=Form(''),jo
                     if len(z.infolist())>1000 or sum(x.file_size for x in z.infolist())>20_000_000: raise ValueError('Archive too large.')
             with tempfile.TemporaryDirectory() as tmp:
                 path=Path(tmp)/('upload'+ext); path.write_bytes(content)
-                if ext=='.zip': extra=inspect_zip(path)[:40000]
-                else: facts=read_resume(path)[:40000]
+                if ext=='.zip': extra=(extra+'\n'+inspect_zip(path))[:40000]
+                else: facts=(facts+'\n'+read_resume(path)).strip()[:40000]
         if action=='import':
             return layout('Review imported content',result_html(facts or extra,hidden(req)))
+        if action=='ppt':
+            if not ppt_topic.strip() or len(ppt_topic)>300 or len(ppt_details)>40000: raise ValueError('Enter a presentation topic (maximum 300 characters) and optional details (maximum 40000 characters).')
+            if ppt_kind not in ('General Topic','Project Presentation','College Seminar','Internship Presentation','Business Presentation','Educational Presentation','Research Presentation'): raise ValueError('Invalid presentation type.')
+            if count not in (6,8,10,12,15,20): raise ValueError('Choose a supported slide count.')
         if action in ('ai','ppt'):
             if consent!='yes': raise ValueError('Confirm consent before sending data to Gemini.')
             with db() as c:
                 updated=c.execute('UPDATE users SET requests=requests+1 WHERE id=? AND requests<30',(u['id'],))
                 if updated.rowcount!=1: raise ValueError('Demo AI request limit reached.')
         if action=='ppt':
-            slides=slide_plan(role,facts+'\n'+extra,count,language)
+            slides=slide_plan(ppt_topic,ppt_details,count,language,kind=ppt_kind)
             with tempfile.TemporaryDirectory() as tmp:
                 path=Path(tmp)/'project.pptx'; export_ppt(slides,path,theme); data=path.read_bytes()
             return download(data,'project.pptx','application/vnd.openxmlformats-officedocument.presentationml.presentation')
@@ -123,7 +132,7 @@ def work(req:Request,token:str=Form(...),role:str=Form(''),facts:str=Form(''),jo
         if action=='ats':
             r=analyze_resume(facts,job); output='Estimated ATS: '+str(r['ats_score'])+'/100\nMatched terms: '+', '.join(r['matched_skills'])+'\nTerms to review: '+', '.join(r['missing_skills'])+'\n'+'\n'.join(r['suggestions'])+'\n'+r['limitations']
         elif action=='ai':
-            output=run_task(task,role,facts,job,extra,language) if task in STUDIO_TASKS else career_task(task,role,facts,job)
+            output=run_task(task,role,facts,job,extra,language) if task in STUDIO_TASKS else career_task(task,role,facts,job,language)
         else: raise ValueError('Choose an action.')
         return layout('Your result',result_html(output,hidden(req)))
     except Exception as e:
