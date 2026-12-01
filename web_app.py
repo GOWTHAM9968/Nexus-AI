@@ -1,4 +1,4 @@
-"""Local browser app and password-protected Vercel demo; not production authentication."""
+"""Local workspace, private demo or opt-in open beta; not production authentication."""
 import os, sqlite3, secrets, hashlib, hmac, time, base64, binascii, tempfile, logging, re
 from pathlib import Path
 from html import escape
@@ -21,6 +21,13 @@ def digest(password,salt): return hashlib.scrypt(password.encode(),salt=bytes.fr
 def current(req):
     token=req.cookies.get('nexus_session','')
     with db() as c: return c.execute('SELECT users.* FROM users JOIN sessions ON users.id=sessions.uid WHERE token=? AND expires>?',(token,int(time.time()))).fetchone()
+def open_beta():
+    return CLOUD and os.getenv("NEXUS_OPEN_BETA") == "1"
+
+def auth_budget(c,key,limit):
+    c.execute("INSERT INTO daily_usage(day,attempts) VALUES(?,0) ON CONFLICT(day) DO NOTHING",(key,))
+    return c.execute("UPDATE daily_usage SET attempts=attempts+1 WHERE day=? AND attempts<?",(key,limit)).rowcount==1
+
 def daily_limit():
     try: return max(0,min(10000,int(os.getenv('NEXUS_DAILY_LIMIT','50'))))
     except ValueError: return 0
@@ -33,23 +40,27 @@ def layout(title,body):
     return HTMLResponse(shell(title,body,CLOUD,PERSISTENT),headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"})
 def hidden(req): return '<input type="hidden" name="token" value="'+csrf(req)+'">'
 def login_page(msg=''):
-    return layout('Your career workspace', '<p>'+escape(msg)+'</p><section><h2>Sign in or create an account</h2><p>Use a new password of at least 10 characters. '+('Demo only: accounts and data may disappear at any time or between requests. Use fictional sample data and a disposable password; do not enter real resumes.' if CLOUD else 'Accounts and resumes stay on this computer; data is not encrypted.')+'</p><form method="post" action="/auth"><label>Username</label><input name="username" required maxlength="40"><label>Password</label><input name="password" type="password" required maxlength="128"><button name="action" value="login">Sign in</button><button name="action" value="register">Create account</button></form></section>')
+    return layout('Your career workspace', '<p>'+escape(msg)+'</p><section><h2>Sign in or create an account</h2><p>Use a new password of at least 10 characters. '+(('Cloud beta: use fictional sample data and a unique password; do not enter real resumes.' if PERSISTENT else 'Demo only: accounts and data may disappear at any time or between requests. Use fictional sample data and a disposable password; do not enter real resumes.') if CLOUD else 'Accounts and resumes stay on this computer; data is not encrypted.')+'</p><form method="post" action="/auth"><label>Username</label><input name="username" required maxlength="40"><label>Password</label><input name="password" type="password" required maxlength="128"><button name="action" value="login">Sign in</button>'+('<button name="action" value="register">Create account</button>' if os.getenv('NEXUS_REGISTRATION_OPEN','1')=='1' else '')+'</form><p><a href="/privacy">Privacy and terms</a></p></section>')
 @app.middleware('http')
 async def local_only(req,call_next):
     host = req.headers.get('host','')
     if CLOUD:
         if os.getenv('NEXUS_REQUIRE_DATABASE')=='1' and not PERSISTENT:
             return Response('Database configuration required.',503)
-        password = os.getenv('NEXUS_DEMO_PASSWORD','')
-        if len(password) < 24:
-            return Response('Private demo disabled. Configure NEXUS_DEMO_PASSWORD (24+ random characters).',503,headers={'Cache-Control':'no-store'})
-        try:
-            scheme, encoded = req.headers.get('authorization','').split(' ',1)
-            supplied = base64.b64decode(encoded,validate=True) if scheme.lower() == 'basic' else b''
-        except (ValueError, binascii.Error):
-            supplied = b''
-        if not hmac.compare_digest(supplied, ('demo:'+password).encode()):
-            return Response('Private demo: authentication required',401,headers={'WWW-Authenticate':'Basic realm="Nexus private demo", charset="UTF-8"','Cache-Control':'no-store'})
+        if open_beta():
+            if not PERSISTENT:
+                return Response('Open beta requires persistent database configuration.',503)
+        else:
+            password = os.getenv('NEXUS_DEMO_PASSWORD','')
+            if len(password) < 24:
+                return Response('Private demo disabled. Configure NEXUS_DEMO_PASSWORD (24+ random characters).',503,headers={'Cache-Control':'no-store'})
+            try:
+                scheme, encoded = req.headers.get('authorization','').split(' ',1)
+                supplied = base64.b64decode(encoded,validate=True) if scheme.lower() == 'basic' else b''
+            except (ValueError, binascii.Error):
+                supplied = b''
+            if not hmac.compare_digest(supplied, ('demo:'+password).encode()):
+                return Response('Private demo: authentication required',401,headers={'WWW-Authenticate':'Basic realm="Nexus private demo", charset="UTF-8"','Cache-Control':'no-store'})
         if req.method == 'POST' and req.headers.get('origin') != 'https://'+host:
             return Response('Invalid origin',403)
     else:
@@ -64,11 +75,25 @@ async def local_only(req,call_next):
 def auth(req:Request,username:str=Form(...),password:str=Form(...),action:str=Form(...)):
     username=username.strip().casefold()
     if not 3<=len(username)<=40 or not 10<=len(password)<=128: return login_page('Use a username of 3–40 characters and password of 10–128 characters.')
+    if action not in ('login','register'): raise HTTPException(400,'Invalid action')
+    if open_beta():
+        # Database-backed fixed-window caps, shared across serverless instances.
+        now=int(time.time()); hour=now//3600; quarter=now//900
+        with db() as c:
+            if not auth_budget(c,f'auth-hour:{hour:012d}',200):
+                return Response('Too many authentication attempts. Try again later.',429)
+            if action=='register' and not auth_budget(c,f'auth-register:{hour:012d}',20):
+                return Response('Registration temporarily limited. Try again later.',429)
+            if action=='login' and not auth_budget(c,f'auth-user:{quarter:012d}:'+hashlib.sha256(username.encode()).hexdigest(),10):
+                return Response('Too many login attempts. Try again later.',429)
+            c.execute("DELETE FROM daily_usage WHERE day LIKE 'auth-hour:%' AND day<?",(f'auth-hour:{hour-24:012d}',))
+            c.execute("DELETE FROM daily_usage WHERE day LIKE 'auth-register:%' AND day<?",(f'auth-register:{hour-24:012d}',))
+            c.execute("DELETE FROM daily_usage WHERE day LIKE 'auth-user:%' AND day<?",(f'auth-user:{quarter-96:012d}',))
     with db() as c:
         u=c.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
         if action=='register':
             if os.getenv('NEXUS_REGISTRATION_OPEN','1')!='1': return login_page('Registration is closed.')
-            if u: return login_page('That username is unavailable.')
+            if u or (open_beta() and username==os.getenv('NEXUS_ADMIN_USERNAME','').strip().casefold()): return login_page('That username is unavailable.')
             salt=secrets.token_hex(16); row=c.execute('INSERT INTO users(username,salt,password) VALUES(?,?,?) ON CONFLICT(username) DO NOTHING RETURNING id',(username,salt,digest(password,salt))).fetchone()
             if not row: return login_page('That username is unavailable.')
             uid=row['id']
@@ -219,7 +244,7 @@ def admin(req:Request):
     return layout('Admin overview','<section><p>Accounts: '+str(users)+'</p><p>Daily AI attempts: '+str(row['attempts'] if row else 0)+' / '+str(daily_limit())+'</p><p>Database configured: '+str(PERSISTENT)+'</p></section><section><h2>Recent feedback</h2>'+''.join('<p>'+escape(m['content'])+'</p>' for m in messages)+'</section>')
 @app.get('/privacy')
 def privacy():
-    return layout('Private beta privacy and terms','<section><p>This private beta stores account credentials as salted password hashes, saved profile data, jobs, results and feedback in the configured database. Temporary storage can disappear. AI actions send supplied content to Google Gemini only after consent. Do not submit sensitive information, real resumes or third-party secrets during beta testing. AI outputs and ATS estimates can be incorrect and must be reviewed. Use only authorized project materials. This is a beta notice, not a reviewed public privacy policy.</p><a href="/">Return</a></section>')
+    return layout('Beta privacy and terms','<section><p>This beta stores account credentials as salted password hashes, saved profile data, jobs, results and feedback in the configured database. Temporary storage can disappear. AI actions send supplied content to Google Gemini only after consent. Do not submit sensitive information, real resumes or third-party secrets during beta testing. AI outputs and ATS estimates can be incorrect and must be reviewed. Use only authorized project materials. This is a beta notice, not a reviewed public privacy policy.</p><a href="/">Return</a></section>')
 if __name__=='__main__':
     import uvicorn
     uvicorn.run(app,host='127.0.0.1',port=8765)
