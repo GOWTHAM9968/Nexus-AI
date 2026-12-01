@@ -1,26 +1,20 @@
 """Local browser app and password-protected Vercel demo; not production authentication."""
-import os, sqlite3, secrets, hashlib, hmac, time, base64, binascii
+import os, sqlite3, secrets, hashlib, hmac, time, base64, binascii, tempfile, logging, re
 from pathlib import Path
 from html import escape
 from contextlib import contextmanager
-from fastapi import FastAPI, Request, Form, HTTPException
+from fastapi import FastAPI, Request, Form, HTTPException, UploadFile, File
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from ats_engine import analyze_resume
 from career_tools import TASKS, career_task, portfolio_html
-from studio_tools import TASKS as STUDIO_TASKS, run_task
+from studio_tools import TASKS as STUDIO_TASKS, run_task, slide_plan, export_ppt, inspect_zip
+from final_tools import TEMPLATES, export_document, preview_html
+from quality_tools import THEMES
+from resume_engine import read_resume
+from cloud_ui import shell, dashboard, result_html
 
-CLOUD = os.getenv('VERCEL') == '1' or os.getenv('NEXUS_CLOUD') == '1'
-DATA = Path('/tmp/nexus_ai/web') if CLOUD else Path.home()/'AI-Career-Assistant-Data'/'web'
-DATA.mkdir(parents=True, exist_ok=True)
-DB=DATA/'accounts.sqlite3'
-@contextmanager
-def db():
-    c=sqlite3.connect(DB); c.row_factory=sqlite3.Row
-    try:
-        yield c; c.commit()
-    finally: c.close()
-with db() as c:
-    c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE, salt TEXT NOT NULL, password TEXT NOT NULL, role TEXT DEFAULT '', facts TEXT DEFAULT '', job TEXT DEFAULT '', requests INTEGER DEFAULT 0); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid INTEGER NOT NULL, expires INTEGER NOT NULL);''')
+from cloud_db import CLOUD, PERSISTENT, db, init
+init()
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 def digest(password,salt): return hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=2**14,r=8,p=1).hex()
 def current(req):
@@ -30,7 +24,7 @@ def csrf(req): return hmac.new(req.cookies.get('nexus_session','').encode(),b'ne
 def protect(req,token):
     if not hmac.compare_digest(csrf(req),token): raise HTTPException(403,'Invalid form. Reload the page.')
 def layout(title,body):
-    return HTMLResponse('''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nexus AI</title><style>body{font:16px system-ui;background:#f5f5f7;color:#202124;max-width:900px;margin:32px auto;padding:0 20px}header{display:flex;justify-content:space-between;align-items:center}section{background:white;padding:24px;border:1px solid #e1e4eb;border-radius:18px;margin:16px 0}input,textarea,select{box-sizing:border-box;width:100%;padding:12px;margin:7px 0 14px;border:1px solid #cbd2dc;border-radius:8px;font:inherit}button{background:#0069d9;color:white;border:0;border-radius:9px;padding:12px 18px;font:inherit;cursor:pointer;margin:4px}label{font-weight:600}p{line-height:1.6}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#526071}a{color:#005ab8}</style><header><strong>NEXUS AI / Browser edition</strong><small>'+('Private cloud demo — temporary data' if CLOUD else 'Local prototype')+'</small></header><h1>'''+escape(title)+'</h1>'+body+'</html>',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"})
+    return HTMLResponse(shell(title,body,CLOUD,PERSISTENT),headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"})
 def hidden(req): return '<input type="hidden" name="token" value="'+csrf(req)+'">'
 def login_page(msg=''):
     return layout('Your career workspace', '<p>'+escape(msg)+'</p><section><h2>Sign in or create an account</h2><p>Use a new password of at least 10 characters. '+('Demo only: accounts and data may disappear at any time or between requests. Use fictional sample data and a disposable password; do not enter real resumes.' if CLOUD else 'Accounts and resumes stay on this computer; data is not encrypted.')+'</p><form method="post" action="/auth"><label>Username</label><input name="username" required maxlength="40"><label>Password</label><input name="password" type="password" required maxlength="128"><button name="action" value="login">Sign in</button><button name="action" value="register">Create account</button></form></section>')
@@ -66,7 +60,9 @@ def auth(req:Request,username:str=Form(...),password:str=Form(...),action:str=Fo
         u=c.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
         if action=='register':
             if u: return login_page('That username is unavailable.')
-            salt=secrets.token_hex(16); uid=c.execute('INSERT INTO users(username,salt,password) VALUES(?,?,?)',(username,salt,digest(password,salt))).lastrowid
+            salt=secrets.token_hex(16); row=c.execute('INSERT INTO users(username,salt,password) VALUES(?,?,?) ON CONFLICT(username) DO NOTHING RETURNING id',(username,salt,digest(password,salt))).fetchone()
+            if not row: return login_page('That username is unavailable.')
+            uid=row['id']
         else:
             if not u or not hmac.compare_digest(u['password'],digest(password,u['salt'])): return login_page('Incorrect username or password.')
             uid=u['id']
@@ -76,15 +72,48 @@ def auth(req:Request,username:str=Form(...),password:str=Form(...),action:str=Fo
 def home(req:Request):
     u=current(req)
     if not u: return login_page()
-    options=''.join('<option>'+escape(x)+'</option>' for x in dict.fromkeys([*TASKS,*STUDIO_TASKS]))
-    return layout('Welcome, '+u['username'],'<section><h2>1. Tell us about your career</h2><form method="post" action="/work">'+hidden(req)+'<label>Target role</label><input name="role" value="'+escape(u['role'],quote=True)+'" placeholder="e.g. Data Analyst"><label>Verified resume information</label><textarea name="facts" rows="9" placeholder="Paste your own resume or real education, skills, experience">'+escape(u['facts'])+'</textarea><label>Job description (optional for general guidance)</label><textarea name="job" rows="5">'+escape(u['job'])+'</textarea><h2>2. Choose what you need</h2><select name="task">'+options+'</select><p><small>Only use AI with information you consent to send to Gemini. Suggestions are not verified qualifications.</small></p><button name="action" value="save">Save profile</button><button name="action" value="ats">Check estimated ATS</button><button name="action" value="ai">Send to AI &amp; get guidance</button><button name="action" value="portfolio">Download portfolio HTML</button></form></section><section><p>AI requests made: '+str(u['requests'])+'</p><form method="post" action="/logout">'+hidden(req)+'<button>Sign out</button></form></section>')
+    return layout('Welcome, '+u['username'],dashboard(u,hidden(req),CLOUD,PERSISTENT)+tracker(req,u))
 @app.post('/work')
-def work(req:Request,token:str=Form(...),role:str=Form(''),facts:str=Form(''),job:str=Form(''),task:str=Form('Resume review'),action:str=Form(...)):
+def work(req:Request,token:str=Form(...),role:str=Form(''),facts:str=Form(''),job:str=Form(''),task:str=Form('Resume review'),action:str=Form(...),extra:str=Form(''),language:str=Form('English'),theme:str=Form('Ocean'),count:int=Form(6),template:str=Form('Classic'),upload:UploadFile|None=File(None),consent:str=Form('')):
     u=current(req)
     if not u: return RedirectResponse('/',303)
     protect(req,token)
-    if len(role)>300 or len(facts)>40000 or len(job)>40000: return layout('Input too long','<a href="/">Return and shorten the input</a>')
+    if len(role)>300 or len(facts)>40000 or len(job)>40000 or len(extra)>40000: return layout('Input too long','<a href="/">Return and shorten the input</a>')
     try:
+        if language not in ('English','Telugu','Hindi') or theme not in THEMES or template not in TEMPLATES: raise ValueError('Invalid selection.')
+        if upload and upload.filename:
+            ext=Path(upload.filename).suffix.lower()
+            if ext not in ('.pdf','.docx','.txt','.zip'): raise ValueError('Unsupported file.')
+            content=upload.file.read(2_000_001)
+            if len(content)>2_000_000: raise ValueError('Maximum upload: 2 MB.')
+            import zipfile
+            if ext in ('.docx','.zip'):
+                import io
+                with zipfile.ZipFile(io.BytesIO(content)) as z:
+                    if len(z.infolist())>1000 or sum(x.file_size for x in z.infolist())>20_000_000: raise ValueError('Archive too large.')
+            with tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/('upload'+ext); path.write_bytes(content)
+                if ext=='.zip': extra=inspect_zip(path)[:40000]
+                else: facts=read_resume(path)[:40000]
+        if action=='import':
+            return layout('Review imported content',result_html(facts or extra,hidden(req)))
+        if action in ('ai','ppt'):
+            if consent!='yes': raise ValueError('Confirm consent before sending data to Gemini.')
+            with db() as c:
+                updated=c.execute('UPDATE users SET requests=requests+1 WHERE id=? AND requests<30',(u['id'],))
+                if updated.rowcount!=1: raise ValueError('Demo AI request limit reached.')
+        if action=='ppt':
+            slides=slide_plan(role,facts+'\n'+extra,count,language)
+            with tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/'project.pptx'; export_ppt(slides,path,theme); data=path.read_bytes()
+            return download(data,'project.pptx','application/vnd.openxmlformats-officedocument.presentationml.presentation')
+        if action=='preview':
+            return layout('Resume style preview','<section class="paper">'+preview_html(facts,template)+'</section><a href="/">Back to workspace</a>')
+        if action in ('pdf','docx'):
+            if action=='pdf' and any('\u0900'<=ch<='\u0d7f' for ch in facts): raise ValueError('Use DOCX for Indian-script text; this PDF engine does not support those fonts.')
+            with tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/('document.'+action); export_document(facts,path,template); data=path.read_bytes()
+            return download(data,'document.'+action,'application/pdf' if action=='pdf' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
         if action=='save':
             with db() as c: c.execute('UPDATE users SET role=?,facts=?,job=? WHERE id=?',(role,facts,job,u['id']))
             return RedirectResponse('/',303)
@@ -94,11 +123,43 @@ def work(req:Request,token:str=Form(...),role:str=Form(''),facts:str=Form(''),jo
         if action=='ats':
             r=analyze_resume(facts,job); output='Estimated ATS: '+str(r['ats_score'])+'/100\nMatched terms: '+', '.join(r['matched_skills'])+'\nTerms to review: '+', '.join(r['missing_skills'])+'\n'+'\n'.join(r['suggestions'])+'\n'+r['limitations']
         elif action=='ai':
-            output=run_task(task,role,facts,job) if task in STUDIO_TASKS else career_task(task,role,facts,job)
-            with db() as c: c.execute('UPDATE users SET requests=requests+1 WHERE id=?',(u['id'],))
+            output=run_task(task,role,facts,job,extra,language) if task in STUDIO_TASKS else career_task(task,role,facts,job)
         else: raise ValueError('Choose an action.')
-        return layout('Your result','<section><pre>'+escape(output)+'</pre><p>Review every claim before using it.</p><a href="/">Return to saved profile</a></section>')
-    except Exception as e: return layout('Let’s fix this','<section><p>'+escape('Request failed. Check server configuration and try again.' if CLOUD else str(e))+'</p><a href="/">Return to saved profile</a></section>')
+        return layout('Your result',result_html(output,hidden(req)))
+    except Exception as e:
+        logging.warning('Career tool failed: %s',type(e).__name__)
+        return layout('Request could not complete','<section><p>'+escape(str(e) if isinstance(e,ValueError) or not CLOUD else 'Request failed. Check server configuration and try again.')+'</p><a href="/">Return to saved profile</a></section>')
+def tracker(req,u):
+    with db() as c:
+        jobs=c.execute('SELECT * FROM jobs WHERE uid=? ORDER BY id DESC LIMIT 100',(u['id'],)).fetchall()
+        history=c.execute('SELECT id,created FROM history WHERE uid=? ORDER BY id DESC LIMIT 30',(u['id'],)).fetchall()
+    token=hidden(req)
+    rows=''.join('<p><b>'+escape(j['company'])+'</b> · '+escape(j['role'])+' · '+escape(j['status'])+'</p><form method="post" action="/records">'+token+'<input type="hidden" name="rid" value="'+str(j['id'])+'"><button name="action" value="delete_job" class="secondary">Delete</button></form>' for j in jobs)
+    hist=''.join('<p><a href="/history/'+str(h['id'])+'">Saved result #'+str(h['id'])+'</a></p><form method="post" action="/records">'+token+'<input type="hidden" name="rid" value="'+str(h['id'])+'"><button name="action" value="delete_history" class="secondary">Delete</button></form>' for h in history)
+    return '<section id="records"><h2>Job tracker</h2>'+rows+'<form method="post" action="/records">'+token+'<label>Company</label><input name="company" required maxlength="150"><label>Role</label><input name="role" required maxlength="150"><label>Status</label><select name="status"><option>Interested</option><option>Applied</option><option>Interview</option><option>Offer</option><option>Closed</option></select><button name="action" value="add_job">Add application</button></form></section><section><h2>Saved results</h2>'+ (hist or '<p>No saved results yet.</p>')+'</section>'
+@app.post('/records')
+def records(req:Request,token:str=Form(...),action:str=Form(...),rid:int=Form(0),company:str=Form(''),role:str=Form(''),status:str=Form('Interested'),facts:str=Form('')):
+    u=current(req)
+    if not u: return RedirectResponse('/',303)
+    protect(req,token)
+    with db() as c:
+        if action=='add_job' and 0<len(company.strip())<=150 and 0<len(role.strip())<=150 and status in ('Interested','Applied','Interview','Offer','Closed'):
+            c.execute('INSERT INTO jobs(uid,company,role,status) VALUES(?,?,?,?)',(u['id'],company,role,status))
+        elif action=='save_history' and 0<len(facts.strip())<=40000:
+            c.execute('INSERT INTO history(uid,content,created) VALUES(?,?,?)',(u['id'],facts,int(time.time())))
+        elif action=='delete_job': c.execute('DELETE FROM jobs WHERE id=? AND uid=?',(rid,u['id']))
+        elif action=='delete_history': c.execute('DELETE FROM history WHERE id=? AND uid=?',(rid,u['id']))
+        else: raise HTTPException(400,'Invalid record')
+    return RedirectResponse('/',303)
+@app.get('/history/{rid}')
+def history_view(req:Request,rid:int):
+    u=current(req)
+    if not u: return RedirectResponse('/',303)
+    with db() as c: row=c.execute('SELECT content FROM history WHERE id=? AND uid=?',(rid,u['id'])).fetchone()
+    if not row: raise HTTPException(404,'Not found')
+    return layout('Saved result',result_html(row['content'],hidden(req)))
+def download(data,name,mime):
+    return Response(data,media_type=mime,headers={'Content-Disposition':f'attachment; filename="{name}"','X-Content-Type-Options':'nosniff'})
 @app.post('/logout')
 def logout(req:Request,token:str=Form(...)):
     protect(req,token)

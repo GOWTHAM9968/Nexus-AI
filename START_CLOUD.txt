@@ -1,0 +1,39 @@
+NEXUS AI V9 — cloud upgrade (private beta)
+
+1. Back up your existing AI-Career-Assistant folder outside the Git repository.
+2. Copy all supplied files into the existing folder (merge examples folder).
+   This is an overlay, not a replacement for the desktop project. Keep main.py,
+   desktop requirements.txt, .env, venv, and your other desktop files.
+3. Optional local test: install httpx into your existing venv and run:
+   .\venv\Scripts\python.exe -m unittest -v test_cloud test_v8
+4. Stage only supplied files, inspect staged diff for private data, commit, push.
+5. Existing Vercel project: keep FastAPI preset and root ./.
+   Environment variables (Production): NEXUS_CLOUD=1, GEMINI_API_KEY,
+   NEXUS_DEMO_PASSWORD (new random >=24 characters). Rotate any exposed secrets.
+   Deployment builds automatically on push; environment edits need redeployment.
+6. Log in as demo using the configured demo password, then register a disposable
+   app account. Use fictional data only. Test ATS, PDF, DOCX, interview and PPT.
+   AI actions require the consent checkbox. Upload limit 2 MB. ZIP inspection
+   only reads supported text files; it does not execute code. Review results.
+
+OPTIONAL POSTGRESQL (not live-tested)
+- Create a dedicated Supabase project. Run cloud_schema.sql in its SQL editor.
+- Use the Connect panel's transaction pooler URI (port 6543). Replace the
+  password placeholder locally; URL-encode special characters as required.
+- Set NEXUS_DATABASE_URL as a Secret in Vercel Production. Never commit it.
+- Redeploy. Register a fresh disposable app account; SQLite data is not migrated.
+- Check login, saved results and tracker across redeployments. If it fails,
+  remove NEXUS_DATABASE_URL and redeploy to return to temporary demo storage.
+- Database tables use a private schema; do not expose it via PostgREST.
+
+LIMITATIONS: Private beta only. Shared Basic Auth gate is retained. Optional
+Postgres adapter/schema not tested against a live DB. No Google OAuth, admin
+management, public signup safeguards, global/distributed quota, encryption
+at application layer or production security audit. Per-account 30 AI attempts
+is a demo guard, not a global spending cap. Temporary mode can lose sessions
+and records. Real Gemini and Vercel deployment not tested here. UI uses system
+dark mode, not a manual toggle. Resume preview is styled HTML, not exact PDF.
+PDF exporter lacks Indian-script fonts; use DOCX for those scripts. Project
+PowerPoint uses the V8.1 editable diagram engine with 5 themes. Outputs can
+be incorrect and require review. All supplied tests use sample data and mocked
+AI responses. No secrets or real user data included.

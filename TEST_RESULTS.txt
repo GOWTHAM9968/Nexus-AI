@@ -1,11 +1,21 @@
-test_ats (__main__.Tests.test_ats) ... ok
-test_ppt (__main__.Tests.test_ppt) ... ok
-test_task (__main__.Tests.test_task) ... ok
-test_templates (__main__.Tests.test_templates) ... ok
-test_tracker (__main__.Tests.test_tracker) ... ok
-test_zip (__main__.Tests.test_zip) ... ok
+test_ai (test_cloud.CloudTest.test_ai) ... WARNING:root:Career tool failed: ValueError
+ok
+test_ats (test_cloud.CloudTest.test_ats) ... ok
+test_csrf (test_cloud.CloudTest.test_csrf) ... ok
+test_dashboard (test_cloud.CloudTest.test_dashboard) ... ok
+test_exports (test_cloud.CloudTest.test_exports) ... ok
+test_gate (test_cloud.CloudTest.test_gate) ... ok
+test_ppt (test_cloud.CloudTest.test_ppt) ... ok
+test_records (test_cloud.CloudTest.test_records) ... ok
+test_upload (test_cloud.CloudTest.test_upload) ... ok
+test_ats (test_v8.Tests.test_ats) ... ok
+test_ppt (test_v8.Tests.test_ppt) ... ok
+test_task (test_v8.Tests.test_task) ... ok
+test_templates (test_v8.Tests.test_templates) ... ok
+test_tracker (test_v8.Tests.test_tracker) ... ok
+test_zip (test_v8.Tests.test_zip) ... ok
 
 ----------------------------------------------------------------------
-Ran 6 tests in 0.927s
+Ran 15 tests in 1.401s
 
 OK
