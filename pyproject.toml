@@ -1,6 +1,6 @@
 [project]
 name = "nexus-ai"
-version = "9.0.0"
+version = "10.0.0"
 requires-python = ">=3.12,<3.13"
 dependencies = ["fastapi", "uvicorn", "python-multipart", "python-dotenv", "google-genai", "pypdf", "python-docx", "python-pptx", "reportlab", "pillow", "psycopg[binary]"]
 [tool.vercel]

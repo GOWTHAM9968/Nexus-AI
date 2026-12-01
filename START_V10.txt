@@ -1,0 +1,9 @@
+NEXUS AI 10.0 — private launch candidate
+Keep desktop files, .env and venv. Back up your repository first.
+Copy this overlay into existing project. Run local tests in an isolated environment; tests use temporary SQLite and mock AI.
+Push updated files: git add web_app.py cloud_ui.py cloud_db.py cloud_schema.sql pyproject.toml test_launch.py START_V10.txt TEST_RESULTS_V10.txt
+Review git diff --cached before committing. Never commit credentials.
+Create a dedicated Supabase project; run entire cloud_schema.sql in SQL Editor. It is additive to V9 schema.
+Connect > Transaction pooler > URI. Substitute database password (URL encode special characters). Set Vercel Production secret NEXUS_DATABASE_URL to the URI. Keep NEXUS_CLOUD=1, GEMINI_API_KEY and NEXUS_DEMO_PASSWORD. Set NEXUS_DAILY_LIMIT=50 (application attempts per UTC day, not actual API spend), NEXUS_REQUIRE_DATABASE=1 to prevent fallback. Redeploy.
+Register a new private test account on the PostgreSQL-backed site; old temporary SQLite accounts are not migrated. Set NEXUS_ADMIN_USERNAME to that existing username and NEXUS_REGISTRATION_OPEN=0 if registration should close; redeploy. Keep private demo password enabled. Admin shows aggregate counts and feedback only. Never use an unclaimed username as admin.
+Check sign in, AI, exports, feedback, admin, password change and persistence across redeploys. Use fictional sample data. Google OAuth, email reset, public SEO, true spending cap, production security review, live database and deployment tests remain pending. No public launch yet.

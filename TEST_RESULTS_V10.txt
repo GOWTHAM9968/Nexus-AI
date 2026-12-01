@@ -1,0 +1,9 @@
+WARNING:root:Career tool failed: ValueError
+......WARNING:root:Career tool failed: ValueError
+WARNING:root:Career tool failed: ValueError
+.............WARNING:root:Career tool failed: ValueError
+....
+----------------------------------------------------------------------
+Ran 23 tests in 2.781s
+
+OK

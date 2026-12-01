@@ -14,12 +14,18 @@ from resume_engine import read_resume
 from cloud_ui import shell, dashboard, result_html, tool_form, TOOL_FIELDS
 
 from cloud_db import CLOUD, PERSISTENT, db, init
+from datetime import datetime, timezone
 init()
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 def digest(password,salt): return hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=2**14,r=8,p=1).hex()
 def current(req):
     token=req.cookies.get('nexus_session','')
     with db() as c: return c.execute('SELECT users.* FROM users JOIN sessions ON users.id=sessions.uid WHERE token=? AND expires>?',(token,int(time.time()))).fetchone()
+def daily_limit():
+    try: return max(0,min(10000,int(os.getenv('NEXUS_DAILY_LIMIT','50'))))
+    except ValueError: return 0
+def is_admin(u):
+    return bool(u and os.getenv('NEXUS_ADMIN_USERNAME') and u['username']==os.environ['NEXUS_ADMIN_USERNAME'].strip().casefold())
 def csrf(req): return hmac.new(req.cookies.get('nexus_session','').encode(),b'nexus-form',hashlib.sha256).hexdigest()
 def protect(req,token):
     if not hmac.compare_digest(csrf(req),token): raise HTTPException(403,'Invalid form. Reload the page.')
@@ -32,6 +38,8 @@ def login_page(msg=''):
 async def local_only(req,call_next):
     host = req.headers.get('host','')
     if CLOUD:
+        if os.getenv('NEXUS_REQUIRE_DATABASE')=='1' and not PERSISTENT:
+            return Response('Database configuration required.',503)
         password = os.getenv('NEXUS_DEMO_PASSWORD','')
         if len(password) < 24:
             return Response('Private demo disabled. Configure NEXUS_DEMO_PASSWORD (24+ random characters).',503,headers={'Cache-Control':'no-store'})
@@ -59,6 +67,7 @@ def auth(req:Request,username:str=Form(...),password:str=Form(...),action:str=Fo
     with db() as c:
         u=c.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
         if action=='register':
+            if os.getenv('NEXUS_REGISTRATION_OPEN','1')!='1': return login_page('Registration is closed.')
             if u: return login_page('That username is unavailable.')
             salt=secrets.token_hex(16); row=c.execute('INSERT INTO users(username,salt,password) VALUES(?,?,?) ON CONFLICT(username) DO NOTHING RETURNING id',(username,salt,digest(password,salt))).fetchone()
             if not row: return login_page('That username is unavailable.')
@@ -72,7 +81,7 @@ def auth(req:Request,username:str=Form(...),password:str=Form(...),action:str=Fo
 def home(req:Request):
     u=current(req)
     if not u: return login_page()
-    return layout('Welcome, '+u['username'],dashboard(u,hidden(req),CLOUD,PERSISTENT)+tracker(req,u))
+    return layout('Welcome, '+u['username'],dashboard(u,hidden(req),CLOUD,PERSISTENT)+tracker(req,u)+account_panel(req,u))
 @app.get('/tool')
 def selected_tool(req:Request,task:str):
     if not current(req): return RedirectResponse('/',303)
@@ -111,6 +120,9 @@ def work(req:Request,token:str=Form(...),role:str=Form(''),facts:str=Form(''),jo
             with db() as c:
                 updated=c.execute('UPDATE users SET requests=requests+1 WHERE id=? AND requests<30',(u['id'],))
                 if updated.rowcount!=1: raise ValueError('Demo AI request limit reached.')
+                day=datetime.now(timezone.utc).date().isoformat()
+                c.execute('INSERT INTO daily_usage(day,attempts) VALUES(?,0) ON CONFLICT(day) DO NOTHING',(day,))
+                if c.execute('UPDATE daily_usage SET attempts=attempts+1 WHERE day=? AND attempts<?',(day,daily_limit())).rowcount!=1: raise ValueError('Daily AI request limit reached.')
         if action=='ppt':
             slides=slide_plan(ppt_topic,ppt_details,count,language,kind=ppt_kind)
             with tempfile.TemporaryDirectory() as tmp:
@@ -174,6 +186,40 @@ def logout(req:Request,token:str=Form(...)):
     protect(req,token)
     with db() as c: c.execute('DELETE FROM sessions WHERE token=?',(req.cookies.get('nexus_session',''),))
     res=RedirectResponse('/',303); res.delete_cookie('nexus_session'); return res
+def account_panel(req,u):
+    token=hidden(req)
+    return '<section><h2>Account settings</h2><a href="/privacy">Privacy and terms</a> · '+('<a href="/admin">Admin overview</a> · ' if is_admin(u) else '')+'<form method="post" action="/password">'+token+'<label>Current password</label><input type="password" name="old" required maxlength="128"><label>New password</label><input type="password" name="new" required minlength="12" maxlength="128"><button>Change password</button></form><form method="post" action="/feedback">'+token+'<label>Feedback (no personal or secret data)</label><textarea name="message" maxlength="2000" required></textarea><button>Send feedback</button></form></section>'
+@app.post('/password')
+def change_password(req:Request,token:str=Form(...),old:str=Form(...),new:str=Form(...)):
+    u=current(req)
+    if not u: return RedirectResponse('/',303)
+    protect(req,token)
+    if not 12<=len(new)<=128 or len(old)>128 or not hmac.compare_digest(u['password'],digest(old,u['salt'])): return layout('Password not changed','<p>Check current password and use a new password of 12–128 characters.</p><a href="/">Return</a>')
+    salt=secrets.token_hex(16)
+    with db() as c:
+        c.execute('UPDATE users SET salt=?,password=? WHERE id=?',(salt,digest(new,salt),u['id']))
+        c.execute('DELETE FROM sessions WHERE uid=?',(u['id'],))
+    res=RedirectResponse('/',303); res.delete_cookie('nexus_session'); return res
+@app.post('/feedback')
+def feedback(req:Request,token:str=Form(...),message:str=Form(...)):
+    u=current(req)
+    if not u: return RedirectResponse('/',303)
+    protect(req,token)
+    if not 1<=len(message.strip())<=2000: raise HTTPException(400,'Invalid feedback')
+    with db() as c: c.execute('INSERT INTO feedback(uid,content,created) VALUES(?,?,?)',(u['id'],message.strip(),int(time.time())))
+    return layout('Feedback received','<p>Thank you for your feedback.</p><a href="/">Return</a>')
+@app.get('/admin')
+def admin(req:Request):
+    if not is_admin(current(req)): raise HTTPException(403,'Admin only')
+    with db() as c:
+        users=c.execute('SELECT COUNT(*) AS n FROM users').fetchone()['n']
+        day=datetime.now(timezone.utc).date().isoformat()
+        row=c.execute('SELECT attempts FROM daily_usage WHERE day=?',(day,)).fetchone()
+        messages=c.execute('SELECT content FROM feedback ORDER BY id DESC LIMIT 50').fetchall()
+    return layout('Admin overview','<section><p>Accounts: '+str(users)+'</p><p>Daily AI attempts: '+str(row['attempts'] if row else 0)+' / '+str(daily_limit())+'</p><p>Database configured: '+str(PERSISTENT)+'</p></section><section><h2>Recent feedback</h2>'+''.join('<p>'+escape(m['content'])+'</p>' for m in messages)+'</section>')
+@app.get('/privacy')
+def privacy():
+    return layout('Private beta privacy and terms','<section><p>This private beta stores account credentials as salted password hashes, saved profile data, jobs, results and feedback in the configured database. Temporary storage can disappear. AI actions send supplied content to Google Gemini only after consent. Do not submit sensitive information, real resumes or third-party secrets during beta testing. AI outputs and ATS estimates can be incorrect and must be reviewed. Use only authorized project materials. This is a beta notice, not a reviewed public privacy policy.</p><a href="/">Return</a></section>')
 if __name__=='__main__':
     import uvicorn
     uvicorn.run(app,host='127.0.0.1',port=8765)
