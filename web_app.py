@@ -173,7 +173,13 @@ def work(req:Request,token:str=Form(...),role:str=Form(''),facts:str=Form(''),jo
         else: raise ValueError('Choose an action.')
         return layout('Your result',result_html(output,hidden(req)))
     except Exception as e:
-        logging.warning('Career tool failed: %s',type(e).__name__)
+        # Log locations only, not user input, credentials, or exception values.
+        import traceback
+        frames = traceback.extract_tb(e.__traceback__)
+        logging.error('Career tool failed: action=%s type=%s locations=%s',
+                      action if action in ('ppt','ai','ats','pdf','docx','preview','save','portfolio','import') else 'unknown',
+                      type(e).__name__,
+                      ' > '.join(f'{Path(f.filename).name}:{f.lineno}:{f.name}' for f in frames[-8:]))
         return layout('Request could not complete','<section><p>'+escape(str(e) if isinstance(e,ValueError) or not CLOUD else 'Request failed. Check server configuration and try again.')+'</p><a href="/">Return to saved profile</a></section>')
 def tracker(req,u):
     with db() as c:
